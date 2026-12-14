@@ -3673,6 +3673,7 @@ function ThreadMessages({
           lifecycle={session.channelLifecycle}
           joinable={channelAccess === "joinable"}
           onJoin={() => setJoining(true)}
+          onRequested={() => setJoining(false)}
           onHeightChange={setJoinNoticeHeight}
         />
       )}
