@@ -479,9 +479,10 @@ export function createMessages(
       throw new Error(
         "This message contains an attachment that can’t be forwarded. Copy its link instead.",
       );
+    const content = forwardBody(snapshot, note);
     const event = {
       kind: 9,
-      content: forwardBody(snapshot, note),
+      content,
       tags: [
         ["h", channelId],
         forwardTag(snapshot),
@@ -492,7 +493,7 @@ export function createMessages(
           shortcode,
           url,
         ]),
-        ...signedMessageTokenTags(),
+        ...signedMessageTokenTags(content),
       ],
     };
     // Reserve the outbox's client-id and millisecond tags as well.
@@ -522,7 +523,7 @@ export function createMessages(
         ...pickTags(channelId, mentions, picks),
         ...emojiTags(content),
         ...message.tags,
-        ...signedMessageTokenTags(),
+        ...signedMessageTokenTags(text(message.content)),
       ],
     };
   };
@@ -568,7 +569,7 @@ export function createMessages(
         ...(mediaTarget ? [[MEDIA_TARGET_TAG, mediaTarget]] : []),
         ...emojiTags(content),
         ...message.tags,
-        ...signedMessageTokenTags(),
+        ...signedMessageTokenTags(text(message.content)),
       ],
     };
   };
