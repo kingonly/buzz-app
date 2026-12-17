@@ -2213,6 +2213,22 @@ function ThreadMessages({
       else setReplyFocus((value) => value + 1);
     }
   }, [joining, channelAccess, active]);
+  // The join receipt held focus when approval removed it: the reply box takes
+  // it, or the thread's history while the viewer is a guest. Read at removal,
+  // when the approved access is already this panel's.
+  const approved = useRef({ channelAccess, active, channelId });
+  approved.current = { channelAccess, active, channelId };
+  const handOffReceiptFocus = useCallback((receiptChannel: string) => {
+    // A thread retargeted to another channel places its own focus.
+    if (
+      !approved.current.active ||
+      receiptChannel !== approved.current.channelId
+    )
+      return;
+    if (approved.current.channelAccess === "guest")
+      scroller.current?.focus({ preventScroll: true });
+    else setReplyFocus((value) => value + 1);
+  }, []);
   const focusReply = useCallback(() => {
     if (targetKey) setReplyTarget(session, scope, targetKey, undefined);
     setReplyFocus((value) => value + 1);
@@ -3673,7 +3689,8 @@ function ThreadMessages({
           lifecycle={session.channelLifecycle}
           joinable={channelAccess === "joinable"}
           onJoin={() => setJoining(true)}
-          onRequested={() => setJoining(false)}
+          onJoinEnded={() => setJoining(false)}
+          onReceiptRemoved={handOffReceiptFocus}
           onHeightChange={setJoinNoticeHeight}
         />
       )}
