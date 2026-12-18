@@ -34,8 +34,6 @@ import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import { remarkSpoilers } from "./remark-spoilers";
 import type {
-  ComposerAccessory,
-  ContributionReader,
   ConversationExtensions,
   LinkWritten,
 } from "../conversation/contracts";
@@ -61,13 +59,6 @@ import {
   mayHoldAutolink,
 } from "../markdown/parse-cost";
 import { InlineText } from "../conversation/InlineText";
-import {
-  InlineSentChip,
-  inlineChipPlaces,
-  SentChipRow,
-  sentChips,
-  type SentChips,
-} from "./ComposerPluginChip";
 import type { ChannelMessage, Profile } from "../relay/contracts";
 import {
   emojiMatches,
@@ -119,8 +110,6 @@ type InlinePart = {
   text: string;
   target?: string | undefined;
   literal?: boolean;
-  /** A sent chip standing in for this text: its index in the chips. */
-  chip?: number;
 };
 export type ProtectedContent = {
   content: string;
@@ -146,7 +135,6 @@ export function protectInlineContent(
   prepared: Extract<ReturnType<typeof preparedMarkdown>, { kind: "markdown" }>,
   agents: typeof emptyReferenceDirectory.agents,
   spoilerDelimiters: readonly number[],
-  chips: readonly { start: number; end: number; index: number }[] = [],
 ): ProtectedContent {
   const { literalRanges } = prepared;
   let rangeIndex = 0;
@@ -201,104 +189,83 @@ export function protectInlineContent(
     return `${start}${parts.length - 1}${end}`;
   };
   let offset = 0;
-  const protectText = (text: string, start: number) => {
-    let partOffset = start;
-    return messageParts(text)
-      .map((part) => {
-        const partStart = partOffset;
-        partOffset += part.length;
-        const urlPart = linkPart(part);
-        let result = "";
-        let end = 0;
-        // Protect explicitly encoded URL punctuation before GFM's fallback
-        // autolinker decodes it. Restore as literal text, not another URL scan.
-        const encoded = [...part.matchAll(/&#(58|46|64|x3a|x2e|x40);/gi)].map(
-          (match) => ({
-            start: match.index,
-            end: match.index + match[0].length,
-            literal: String.fromCodePoint(
-              match[1]?.toLowerCase().startsWith("x")
-                ? Number.parseInt(match[1].slice(1), 16)
-                : Number(match[1]),
-            ),
-          }),
-        );
-        const replacements = [
-          ...(urlPart
-            ? []
-            : Array.from(emojiMatches(part, row.emoji ?? []), (match) => ({
-                ...match,
-                // Preserve the full-source boundary after mention segmentation,
-                // including during the inline plugin's later text scan.
-                literal: isNumericTimeShortcode(
-                  prepared.content,
-                  partStart + match.start,
-                  match.emoji.shortcode,
-                )
-                  ? part.slice(match.start, match.end)
-                  : undefined,
-              }))),
-          ...(urlPart ? [] : encoded),
-          ...spoilerDelimiters
-            .filter(
-              (start) =>
-                start >= partStart && start + 2 <= partStart + part.length,
-            )
-            .map((start) => ({
-              start: start - partStart,
-              end: start - partStart + 2,
-              literal: undefined,
-              spoiler: true,
-            })),
-        ].sort((a, b) => a.start - b.start);
-        for (const match of replacements) {
-          if (
-            match.start < end ||
-            isLiteral(partStart + match.start, partStart + match.end)
-          )
-            continue;
-          result += part.slice(end, match.start);
-          // Angle punctuation preserves the pipes' emphasis flanking while
-          // `<` terminates GFM autolinks. The private-use first character is
-          // not an HTML/autolink opener, so this remains a text delimiter.
-          result +=
-            "spoiler" in match
-              ? `<${prefix}spoiler${placeholder.end}>`
-              : token(
-                  match.literal
-                    ? { text: match.literal, literal: true }
-                    : { text: part.slice(match.start, match.end) },
-                );
-          end = match.end;
-        }
-        return result + part.slice(end);
-      })
-      .join("");
-  };
   const content = renderedProfileMentionParts(row, profiles, agents, prepared)
     .map((segment) => {
       const start = offset;
       offset += segment.text.length;
       if (segment.target) return token(segment);
-      // A chip stands in for its whole label, within one stretch of text: one
-      // that a name would split stays text.
-      let result = "";
-      let at = start;
-      for (const place of chips
-        .filter((place) => place.start >= start && place.end <= offset)
-        .sort((a, b) => a.start - b.start)) {
-        if (place.start < at) continue;
-        result += protectText(
-          segment.text.slice(at - start, place.start - start),
-          at,
-        );
-        result += token({
-          text: segment.text.slice(place.start - start, place.end - start),
-          chip: place.index,
-        });
-        at = place.end;
-      }
-      return result + protectText(segment.text.slice(at - start), at);
+      let partOffset = start;
+      return messageParts(segment.text)
+        .map((part) => {
+          const partStart = partOffset;
+          partOffset += part.length;
+          const urlPart = linkPart(part);
+          let result = "";
+          let end = 0;
+          // Protect explicitly encoded URL punctuation before GFM's fallback
+          // autolinker decodes it. Restore as literal text, not another URL scan.
+          const encoded = [...part.matchAll(/&#(58|46|64|x3a|x2e|x40);/gi)].map(
+            (match) => ({
+              start: match.index,
+              end: match.index + match[0].length,
+              literal: String.fromCodePoint(
+                match[1]?.toLowerCase().startsWith("x")
+                  ? Number.parseInt(match[1].slice(1), 16)
+                  : Number(match[1]),
+              ),
+            }),
+          );
+          const replacements = [
+            ...(urlPart
+              ? []
+              : Array.from(emojiMatches(part, row.emoji ?? []), (match) => ({
+                  ...match,
+                  // Preserve the full-source boundary after mention segmentation,
+                  // including during the inline plugin's later text scan.
+                  literal: isNumericTimeShortcode(
+                    prepared.content,
+                    partStart + match.start,
+                    match.emoji.shortcode,
+                  )
+                    ? part.slice(match.start, match.end)
+                    : undefined,
+                }))),
+            ...(urlPart ? [] : encoded),
+            ...spoilerDelimiters
+              .filter(
+                (start) =>
+                  start >= partStart && start + 2 <= partStart + part.length,
+              )
+              .map((start) => ({
+                start: start - partStart,
+                end: start - partStart + 2,
+                literal: undefined,
+                spoiler: true,
+              })),
+          ].sort((a, b) => a.start - b.start);
+          for (const match of replacements) {
+            if (
+              match.start < end ||
+              isLiteral(partStart + match.start, partStart + match.end)
+            )
+              continue;
+            result += part.slice(end, match.start);
+            // Angle punctuation preserves the pipes' emphasis flanking while
+            // `<` terminates GFM autolinks. The private-use first character is
+            // not an HTML/autolink opener, so this remains a text delimiter.
+            result +=
+              "spoiler" in match
+                ? `<${prefix}spoiler${placeholder.end}>`
+                : token(
+                    match.literal
+                      ? { text: match.literal, literal: true }
+                      : { text: part.slice(match.start, match.end) },
+                  );
+            end = match.end;
+          }
+          return result + part.slice(end);
+        })
+        .join("");
     })
     .join("");
   return { content, prefix, parts };
@@ -521,7 +488,7 @@ function remarkInlineContent(protectedContent: ProtectedContent) {
         )) {
           plain += child.value.slice(end, match.index);
           const part = protectedContent.parts[Number(match[1])];
-          if (part?.target || part?.literal || part?.chip !== undefined) {
+          if (part?.target || part?.literal) {
             if (plain) parts.push({ text: plain });
             parts.push(part);
             plain = "";
@@ -540,9 +507,6 @@ function remarkInlineContent(protectedContent: ProtectedContent) {
               "data-inline-text": part.text,
               ...(part.literal ? { "data-literal-text": "true" } : {}),
               ...(part.target ? { "data-profile-target": part.target } : {}),
-              ...(part.chip !== undefined
-                ? { "data-chip-index": String(part.chip) }
-                : {}),
             },
           },
         }));
@@ -586,8 +550,6 @@ const markdownComponents: Components = {
   },
 };
 
-const noPlaces: readonly never[] = [];
-
 export function MessageMarkdown({
   row,
   directory = emptyReferenceDirectory,
@@ -603,8 +565,6 @@ export function MessageMarkdown({
   interactive = true,
   previewLink,
   edited = false,
-  chips,
-  chipRegistry,
 }: {
   row: ChannelMessage;
   directory?: typeof emptyReferenceDirectory;
@@ -622,31 +582,20 @@ export function MessageMarkdown({
   previewLink?: ((url: string, label: ReactNode) => ReactNode) | undefined;
   /** Mark the body as replaced by an edit, after its last line. */
   edited?: boolean | undefined;
-  /** The message's `chips`: each plugin chip stands where its label is, and
-   * the rest show under the text. */
-  chips?: ChannelMessage["chips"];
-  chipRegistry?: ContributionReader<ComposerAccessory> | undefined;
 }) {
   const resolveName = useChannelIdentityNames(session, row.channelId);
   const prepared = useMemo(() => preparedMarkdown(row.content), [row.content]);
-  const sent = useMemo(
-    () => sentChips(chips, chipRegistry),
-    [chips, chipRegistry],
-  );
   if (prepared.kind === "plain") {
     if (previewLink) return <div className={styles.plainText}>Message</div>;
     return (
-      <>
-        <div key={prepared.content} className={styles.plainText}>
-          {renderPlainFallback(
-            prepared.content,
-            unparsedSpoilerSpans(prepared.content),
-            interactive,
-          )}
-          {edited && <EditedMarker />}
-        </div>
-        {sent && <SentChipRow chips={sent} />}
-      </>
+      <div key={prepared.content} className={styles.plainText}>
+        {renderPlainFallback(
+          prepared.content,
+          unparsedSpoilerSpans(prepared.content),
+          interactive,
+        )}
+        {edited && <EditedMarker />}
+      </div>
     );
   }
   return (
@@ -668,7 +617,6 @@ export function MessageMarkdown({
         interactive={interactive}
         previewLink={previewLink}
         edited={edited}
-        sent={sent}
       />
     </LinkMessageIdContext>
   );
@@ -696,11 +644,9 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
   interactive = true,
   previewLink,
   edited = false,
-  sent,
 }: Parameters<typeof MessageMarkdown>[0] & {
   prepared: Extract<PreparedMarkdown, { kind: "markdown" }>;
   resolveName: (pubkey: string, fallback: string) => string;
-  sent: SentChips | undefined;
 }) {
   const verbatim = prepared.content === sourceRow.content;
   const row = useMemo(
@@ -716,10 +662,6 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
     profiles,
     directory.agents,
   );
-  const places = useMemo(
-    () => (sent ? inlineChipPlaces(prepared.content, sent) : noPlaces),
-    [prepared.content, sent],
-  );
   // The key contains every row/profile/agent/emoji value consumed below. It
   // avoids reparsing for equivalent folded rows without hiding live inputs.
   // biome-ignore lint/correctness/useExhaustiveDependencies: semantic key
@@ -731,14 +673,12 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
         prepared,
         directory.agents,
         prepared.spoilerDelimiters,
-        places,
       ),
     [
       prepared.content,
       prepared.literalRanges,
       prepared.spoilerDelimiters,
       protectionKey,
-      places,
     ],
   );
   const frozenHandles = useMemo(
@@ -938,9 +878,6 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
           "data-buzz-team"?: unknown;
           "data-literal-text"?: unknown;
         };
-        const chip = (props as Record<string, unknown>)["data-chip-index"];
-        if (typeof chip === "string" && sent)
-          return <InlineSentChip chips={sent} index={Number(chip)} />;
         const profile = renderProfile(text, target, true);
         if (profile) return profile;
         return typeof text === "string" ? (
@@ -982,7 +919,6 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
     interactive,
     previewLink,
     edited,
-    sent,
   ]);
 
   const body = useMemo(
@@ -996,30 +932,17 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
         : [],
     [body, prepared.content, prepared.spoilerDelimiters],
   );
-  // Chips drawn in the text; the rest go under it.
-  const inline = useMemo(
-    () =>
-      new Set(
-        protectedContent.parts.flatMap((part) =>
-          part.chip === undefined ? [] : [part.chip],
-        ),
-      ),
-    [protectedContent],
-  );
   if (body === null) {
     if (previewLink) return <div className={styles.plainText}>Message</div>;
     return (
-      <>
-        <div key={prepared.content} className={styles.plainText}>
-          {renderPlainFallback(
-            prepared.content,
-            fallbackSpoilerSpans,
-            interactive,
-          )}
-          {edited && <EditedMarker />}
-        </div>
-        {sent && <SentChipRow chips={sent} />}
-      </>
+      <div key={prepared.content} className={styles.plainText}>
+        {renderPlainFallback(
+          prepared.content,
+          fallbackSpoilerSpans,
+          interactive,
+        )}
+        {edited && <EditedMarker />}
+      </div>
     );
   }
   const markdown = (
@@ -1027,12 +950,7 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
       {body}
     </MessageComponentsContext>
   );
-  return (
-    <>
-      {largeEmoji ? markdown : <div className={styles.text}>{markdown}</div>}
-      {sent && <SentChipRow chips={sent} skip={inline} />}
-    </>
-  );
+  return largeEmoji ? markdown : <div className={styles.text}>{markdown}</div>;
 });
 
 function elementCount(node: ReactNode): number {
