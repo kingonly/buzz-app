@@ -3229,6 +3229,12 @@ it.each([
     focused: "history",
     rootDeleted: true,
   },
+  {
+    label: "member, root deleted while older replies load",
+    access: "member",
+    focused: "history",
+    rootDeleted: "loading",
+  },
   { label: "archived", access: "archived", focused: "history" },
 ] as const)(
   "moves focus within the thread when a requested join is approved while its receipt holds it ($label)",
@@ -3281,6 +3287,10 @@ it.each([
     expect(receipt).toHaveFocus();
     if ("rootDeleted" in change) {
       h.snapshot.root = undefined;
+      if (change.rootDeleted === "loading") {
+        h.snapshot.missing = true;
+        h.snapshot.status = "loading";
+      }
       h.render();
       expect(receipt).toHaveFocus();
     }
