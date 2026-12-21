@@ -33,7 +33,7 @@ afterEach(() => {
 const CHANNEL = "other";
 const CARRIED_FLAGS = { v: 1, carried: true, mutesMoved: true } as const;
 const saved = (unread: boolean) => ({
-  v: 1,
+  v: 2,
   marker: "100.5",
   rows: [conversationRow(CHANNEL, { unread, preview: hex("a") })],
   totals: totals({ channel: unread ? 1 : 0 }),
@@ -242,7 +242,7 @@ function markable() {
   const h = setup(
     memoryStorage(
       {
-        v: 1,
+        v: 2,
         marker: "100.5",
         rows: [
           conversationRow(CHANNEL, { unread: false, preview: hex("a") }),
