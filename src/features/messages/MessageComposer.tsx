@@ -178,6 +178,7 @@ import {
   type UploadedAttachment,
 } from "../relay/attachments";
 import {
+  Fragment,
   useContext,
   useEffect,
   useCallback,
@@ -239,7 +240,13 @@ import {
 import { useShowingDraft } from "./draft-places";
 import { normalizeName } from "../search/person-match";
 import { ComposerAccessories } from "../conversation/ComposerAccessories";
-import { ComposerTools } from "../conversation/ComposerTools";
+import {
+  attachOrder,
+  byOrder,
+  ComposerTools,
+  formattingOrder,
+  useComposerToolOrder,
+} from "../conversation/ComposerTools";
 import { ComposerLinkDialog } from "./ComposerLinkDialog";
 import { ComposerLinkMenu } from "./ComposerLinkMenu";
 import { ComposerFormattingTools } from "./ComposerFormattingTools";
@@ -5584,25 +5591,45 @@ function Composer({
     (!editing.target && !replacing && schedulingSession?.scheduledSends) ||
     undefined;
   const project = (!editing.target && trailingTool) || undefined;
+  const rowTools = useComposerToolOrder(extensions?.tools);
+  const sendTools = useComposerToolOrder(extensions?.tools, "send");
   const foldSlots = useMemo(() => {
-    // The row's own controls, left to right, past the recipients; they leave
-    // from the right.
+    // The row's own order, left to right, past the recipients.
+    const row = [
+      ...rowTools.filter((tool) => tool.folds),
+      ...(canAttach ? [{ key: "attach", order: attachOrder }] : []),
+      ...(!markdownAsTyped
+        ? [{ key: "formatting", order: formattingOrder }]
+        : []),
+    ]
+      .sort(byOrder)
+      .map((item) => item.key);
     const order = [
-      ...(canAttach ? ["attach"] : []),
-      ...(!markdownAsTyped ? ["formatting"] : []),
+      ...row,
       ...(scheduled ? ["schedule"] : []),
       ...(models.shown ? ["model"] : []),
       ...(project ? ["workspace"] : []),
+      ...(!editing.target
+        ? sendTools.filter((tool) => tool.folds).map((tool) => tool.key)
+        : []),
     ].reverse();
     const slots: FoldSlot[] = order.map((id) => ({ id, kind: "control" }));
+    // The pill compacts just before the first tool would leave.
+    slots.splice(Math.max(0, slots.length - 1), 0, {
+      id: "compact",
+      kind: "step",
+    });
     if (facesShown > 3) slots.push({ id: "faces", kind: "step" });
     return slots;
   }, [
+    rowTools,
+    sendTools,
     canAttach,
     markdownAsTyped,
     scheduled,
     models.shown,
     project,
+    editing.target,
     facesShown,
   ]);
   const [menuRows, setMenuRows] = useState<HTMLDivElement | null>(null);
@@ -5623,6 +5650,7 @@ function Composer({
   const folded = foldSlots.some(
     (slot) => slot.kind === "control" && hidden.has(slot.id),
   );
+  const compact = hidden.has("compact");
   const facesFloor = hidden.has("faces");
   const foldSlot = useCallback(
     (id: string, node: ReactNode) => (
@@ -5728,7 +5756,12 @@ function Composer({
     disabled: editingDisabled,
     inviteAgents: agentChoices && !editing.target,
     recipients,
-    audience,
+    audience: audience && {
+      ...audience,
+      overflow: severalAddressed
+        ? facesShown - recipientFaces(facesShown, facesFloor)
+        : 0,
+    },
     ...toolCommands,
   };
   const disclosure =
@@ -6591,9 +6624,37 @@ function Composer({
                             returnFocus={formatting?.returnFocus}
                             tools={(anchor) => (
                               <>
-                                {attachRow && menuSlot("attach", attachRow)}
-                                {formattingRow &&
-                                  menuSlot("formatting", formattingRow)}
+                                {extensions ? (
+                                  <ComposerTools
+                                    registry={extensions.tools}
+                                    menu
+                                    hidden={hidden}
+                                    slot={menuSlot}
+                                    host={[
+                                      {
+                                        key: "attach",
+                                        order: attachOrder,
+                                        node:
+                                          attachRow &&
+                                          menuSlot("attach", attachRow),
+                                      },
+                                      {
+                                        key: "formatting",
+                                        order: formattingOrder,
+                                        node:
+                                          formattingRow &&
+                                          menuSlot("formatting", formattingRow),
+                                      },
+                                    ]}
+                                    {...toolProps}
+                                  />
+                                ) : (
+                                  <>
+                                    {attachRow && menuSlot("attach", attachRow)}
+                                    {formattingRow &&
+                                      menuSlot("formatting", formattingRow)}
+                                  </>
+                                )}
                                 {hidden.has("schedule") &&
                                   menuSlot("schedule", schedule(anchor))}
                               </>
@@ -6606,6 +6667,20 @@ function Composer({
                                   menuSlot("workspace", project)}
                               </>
                             }
+                            // Tools beside Send show only for a new message.
+                            {...(extensions &&
+                              !editing.target && {
+                                sendRows: (
+                                  <ComposerTools
+                                    registry={extensions.tools}
+                                    placement="send"
+                                    menu
+                                    hidden={hidden}
+                                    slot={menuSlot}
+                                    {...toolProps}
+                                  />
+                                ),
+                              })}
                           />
                         )}
                       </>
@@ -6619,26 +6694,35 @@ function Composer({
                   }}
                 >
                   {(toggle) => {
-                    // Attach sits just past the recipients; formatting after
-                    // the tools.
-                    const leading = (tools: ReactNode) => (
+                    // Attach and formatting sit among the tools by order.
+                    const own = [
+                      {
+                        key: "attach",
+                        order: attachOrder,
+                        node: attachButton && foldSlot("attach", attachButton),
+                      },
+                      {
+                        key: "formatting",
+                        order: formattingOrder,
+                        node: toggle && foldSlot("formatting", toggle),
+                      },
+                    ];
+                    return extensions ? (
+                      <ComposerTools
+                        registry={extensions.tools}
+                        renderLeading={renderLeadingTools}
+                        hidden={hidden}
+                        compact={compact}
+                        host={own}
+                        slot={foldSlot}
+                        {...toolProps}
+                      />
+                    ) : (
                       <>
-                        {renderLeadingTools(tools)}
-                        {attachButton && foldSlot("attach", attachButton)}
-                      </>
-                    );
-                    return (
-                      <>
-                        {extensions ? (
-                          <ComposerTools
-                            registry={extensions.tools}
-                            renderLeading={leading}
-                            {...toolProps}
-                          />
-                        ) : (
-                          leading(null)
-                        )}
-                        {toggle && foldSlot("formatting", toggle)}
+                        {renderLeadingTools(null)}
+                        {own.map((item) => (
+                          <Fragment key={item.key}>{item.node}</Fragment>
+                        ))}
                       </>
                     );
                   }}
@@ -6648,6 +6732,9 @@ function Composer({
                 <ComposerTools
                   registry={extensions.tools}
                   placement="send"
+                  hidden={hidden}
+                  compact={compact}
+                  slot={foldSlot}
                   {...toolProps}
                 />
               )}
