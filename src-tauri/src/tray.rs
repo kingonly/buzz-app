@@ -12,6 +12,7 @@ use std::{fs::OpenOptions, io::ErrorKind, path::Path};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{
+    image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, Runtime,
@@ -208,6 +209,33 @@ pub(crate) fn hint_first_close<R: Runtime>(app: &AppHandle<R>) {
             eprintln!("Could not show the close hint: {error}");
         }
     });
+}
+
+/// Marks the icon with a dot while there is unread activity, as the Dock badge
+/// does on macOS.
+pub(crate) fn unread<R: Runtime>(app: &AppHandle<R>, unread: bool) -> Result<(), String> {
+    let (Some(tray), Some(icon)) = (app.tray_by_id(TRAY_ID), app.default_window_icon()) else {
+        return Ok(());
+    };
+    let icon = if unread { dotted(icon) } else { icon.clone() };
+    tray.set_icon(Some(icon)).map_err(|e| e.to_string())
+}
+
+/// The icon with a red dot over its top-right corner, large enough to read at
+/// the 16 pixels a notification area gives it.
+fn dotted(icon: &Image<'_>) -> Image<'static> {
+    const RED: [u8; 4] = [0xE5, 0x39, 0x35, 0xFF];
+    let (width, height) = (icon.width() as usize, icon.height() as usize);
+    let mut rgba = icon.rgba().to_vec();
+    let radius = width.min(height) as f32 * 0.28;
+    let (center_x, center_y) = (width as f32 - radius, radius);
+    for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((index % width) as f32 + 0.5, (index / width) as f32 + 0.5);
+        if (x - center_x).powi(2) + (y - center_y).powi(2) <= radius.powi(2) {
+            *pixel = RED;
+        }
+    }
+    Image::new_owned(rgba, icon.width(), icon.height())
 }
 
 #[cfg(test)]
