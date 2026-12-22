@@ -128,7 +128,6 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
-  pointer-events: none;
 }
 /* The mono type token, a step under the code's default size and spacing, so
    a large card holds RAIL_LINES lines under its bar. */
